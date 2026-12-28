@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# preflight.sh — searchflow 요소 점검·자동 설치 게이트 (시작 시 1회 · SKILL.md §5.1)
+# preflight.sh — searchflow 요소 점검·자동 설치 게이트 (시작 시 1회 · SKILL.md §9)
 #
 # 계약:
 #   argv   : [--json] [--no-install] [--test] [--test-network]
@@ -11,7 +11,7 @@
 # 환경 변수:
 #   SEARCHFLOW_STATE_DIR          상태 폴더 (기본 ~/.searchflow)
 #   SEARCHFLOW_PREFLIGHT_INSTALL=0  자동 설치 끔 (= --no-install)
-#   SEARCHFLOW_PREFLIGHT_ENHANCED=0 강화 요소(P5) 설치 생략
+#   SEARCHFLOW_PREFLIGHT_ENHANCED=0 강화 요소 설치 생략
 #   SEARCHFLOW_NODE               node 실행기 수동 지정 (최우선)
 #   SEARCHFLOW_TEST_TARBALL       (테스트) 로컬 tarball 로 다운로드 대체 — 네트워크 0
 #   SEARCHFLOW_TEST_SHASUMS       (테스트) 체크섬 파일 주입
@@ -40,7 +40,7 @@ NODE_MIN_MAJOR=18
 TEST_OFFLINE_VERSION="v22.0.0"   # SEARCHFLOW_TEST_TARBALL 주입 시 쓰는 오프라인 버전(네트워크 0)
 DIST_BASE="https://nodejs.org/dist"
 
-REQUIRED_SCRIPTS="ac6-compare.mjs env-detect.mjs grade-ledger.mjs hide-check.mjs hide-e2e.mjs mcp-server.mjs relay-check.mjs report-check.mjs robots-gate.mjs spawn-plan.mjs"
+REQUIRED_SCRIPTS="ac6-compare.mjs env-detect.mjs grade-ledger.mjs hide-check.mjs hide-e2e.mjs mcp-server.mjs relay-check.mjs report-check.mjs roles-e2e.mjs roles-flow.mjs robots-gate.mjs spawn-plan.mjs"
 
 # ── 유틸 ────────────────────────────────────────────────────────────────────
 warn() { printf '[preflight] %s\n' "$*" >&2; }
@@ -139,7 +139,7 @@ budget_left() {
   printf '%s' "$((INSTALL_BUDGET - (_bl_now - INSTALL_T0)))"
 }
 
-# ── P3 상태 폴더 ────────────────────────────────────────────────────────────
+# ── 상태 폴더 ────────────────────────────────────────────────────────────
 STATE_DIR=""
 STATE_KIND="home"
 state_writable() {
@@ -166,7 +166,7 @@ resolve_state() {
   warn "state dir not writable — falling back to a temporary directory"
 }
 
-# ── P1 node ─────────────────────────────────────────────────────────────────
+# ── node ─────────────────────────────────────────────────────────────────
 NODE_BIN=""
 NODE_VERSION=""
 NODE_SOURCE="none"
@@ -429,7 +429,7 @@ resolve_node() {
   return 1
 }
 
-# ── P2 번들 스크립트 · 자체시험 ──────────────────────────────────────────────
+# ── 번들 스크립트 · 자체시험 ──────────────────────────────────────────────
 SCRIPTS_OK="true"
 MISSING_SCRIPTS=""
 check_scripts() {
@@ -453,7 +453,7 @@ run_selftest() {
   done
 }
 
-# ── P4 서버 등록 ────────────────────────────────────────────────────────────
+# ── 서버 등록 ────────────────────────────────────────────────────────────
 MCP_STATE="skipped-no-host"
 
 # 플러그인 경유로 등록된 서버는 `claude mcp get <name>` 이 못 본다 — 실측: get 은
@@ -557,7 +557,7 @@ register_mcp() {
   else MCP_STATE="present"; fi
 }
 
-# ── P5 강화 요소 (best-effort · 비치명) ─────────────────────────────────────
+# ── 강화 요소 (best-effort · 비치명) ─────────────────────────────────────
 ENH_CODEX="absent"
 ENH_OOO="absent"
 ENH_HOOK="absent"
@@ -671,7 +671,7 @@ report_case() {
   fi
 }
 count_matches() { printf '%s' "${2:-}" | grep -o "$1" 2>/dev/null | wc -l | tr -d ' '; }
-# 정규식 해석 없이 정본 철자 그대로 세는 자(라벨 철자 회귀용).
+# 정규식 해석 없이 기준 철자 그대로 세는 도구(라벨 철자 회귀용).
 count_fixed() { printf '%s' "${2:-}" | grep -o -F "$1" 2>/dev/null | wc -l | tr -d ' '; }
 
 self_test() {
@@ -753,7 +753,7 @@ PREFLIGHT_TEST_STUB
   if [ "$_deg" -ge 1 ] && [ "$_mis" -ge 1 ] && [ "$_extracted" = "no" ] && [ "$_rc" -eq 0 ]; then _ok=0; else _ok=1; fi
   report_case "$_ok" "F4 checksum-mismatch-discard" "degraded_label=$_deg mismatch_notices=$_mis extracted_current=$_extracted exit=$_rc"
 
-  # F5 — 음성 미끼: 언더스코어 변형 0건 + 계약 키 전건 (양성 대조 = 하이픈 정본 1건 이상)
+  # F5 — 틀린 철자 세기: 언더스코어 변형 0건 + 계약 키 전건 (옳은 철자 = 하이픈 꼴 1건 이상)
   _decoy="$(count_matches 'no_node_runtime' "$F3_OUT$F3_ERR")"
   _positive="$(count_matches 'no-node-runtime' "$F3_OUT")"
   _missing=""

@@ -1,30 +1,30 @@
 #!/usr/bin/env node
-// hide-check.mjs — 조립된 워커 프롬프트에서 리드 전용 수치 누출을 검사한다.
+// hide-check.mjs — 조립된 워커 프롬프트에 숨겨야 할 수치가 새었는지 검사한다.
 //
-// 계약 (21-implementation-spec §2-6 ABI):
+// 계약:
 //   argv   : [--session <sf-id>] <조립된 워커 프롬프트 파일>...  |  --test
 //            (`--test` 는 단독으로만 받는다 — 대상 파일·다른 플래그와 섞으면 exit 2. 섞인 호출이 스캔 없이 0 으로
 //             끝나면 «검사했다»로 읽힌다. 둘 다 돌리면 끝 코드 하나에 두 결과가 섞인다. 그래서 거부한다.)
 //   stdout : 누출 매치 목록 (파일:라인:패턴) · 면제 매치는 `면제(질문 원문)` 꼬리표로 따로 찍는다
 //   exit   : 0=PASS · 1=FAIL(누출 또는 **검사기 사망**) · 2=스크립트 오류(**통과 취급 ❌**)
 //
-// 질문 원문 구간 면제 (0.55.9 · 질문의 주제 숫자 오탐):
-//   워커 브리프는 운영자 질문을 그대로 싣는다(mcp-server workerBrief `질의: …`). 질문은 운영자 입력이지
-//   리드 전용 층이 아니다. 그런데 질문에 `15~60%`·`관련80%` 같은 주제 숫자가 있으면 `60|70|80 %` 패턴이
+// 질문 원문 구간 면제 (질문의 주제 숫자 오탐):
+//   워커 브리프는 요청자 질문을 그대로 싣는다(mcp-server workerBrief `질의: …`). 질문은 요청자 입력이지
+//   워커에게 숨기는 층이 아니다. 그런데 질문에 `15~60%`·`관련80%` 같은 주제 숫자가 있으면 `60|70|80 %` 패턴이
 //   그걸 기준 누출로 잡았다. 그래서 **브리프 안에서 질문 줄을 그대로 옮긴 구간**에 완전히 들어간 매치만
-//   면제한다. 값(토큰) 기준 면제가 아니다 — 질문에 60% 가 있어도 리드가 따로 적은 `합격선 60%` 는 잡힌다.
+//   면제한다. 값(토큰) 기준 면제가 아니다 — 질문에 60% 가 있어도 발주자가 따로 적은 `합격선 60%` 는 잡힌다.
 //   · 운영 면제 원천 = `--session` (서버 원장 start.question) **하나뿐**이다. `--question <파일>` 은 셀프테스트
-//     안에서만 쓰고, 본 경로에서 받으면 exit 2 로 거부한다 — 리드가 만든 파일을 면제 원천으로 삼는 길을 닫는다.
+//     안에서만 쓰고, 본 경로에서 받으면 exit 2 로 거부한다 — 발주자가 만든 파일을 면제 원천으로 삼는 길을 닫는다.
 //   · 8자 미만 질문 줄은 가림에 쓰지 않는다(짧은 줄이 넓게 가리는 것 방지 → 오탐 쪽으로 남김).
 //   · 양성 fixture 생존 검사는 가림 없이 원문 그대로 본다.
 //   · 면제는 조용히 하지 않는다 — 매치마다 stdout 에 찍고, 1건 이상이면 PASS·누출 줄에 `면제 N건 — 사람 확인` 을 찍는다.
 //   · 이 검사는 자가 점검이다. 질문 자체에 기준 수치를 넣는 식의 의도적 우회는 못 막는다 → 면제 줄을 사람이 본다.
 //   · 플래그가 없으면 종전과 같은 거동이다.
-//   · 면제는 11개 패턴 전부에 적용된다(숫자층만이 아님) — 질문 줄은 어휘(예: weights)까지 포함해 운영자 입력이기 때문.
+//   · 면제는 11개 패턴 전부에 적용된다(숫자층만이 아님) — 질문 줄은 어휘(예: weights)까지 포함해 요청자 입력이기 때문.
 //   · (셀프테스트 경로) 질문 파일이 검사 대상 자신이면 거부 · `--question=값`·`--session=값` 등호형은 거부(조용히 무시 ❌).
 //
-// 금칙 패턴 SoT = references/scoring.md 머리의 `<!-- HIDE-TOKENS: ... -->` 선언부 **한 곳뿐**.
-// 여기에 패턴을 복제하지 않는다 — 이중 관리는 한쪽만 갱신되는 순간 은닉이 조용히 얇아진다.
+// 금칙 패턴의 기준 = references/scoring.md 머리의 `<!-- HIDE-TOKENS: ... -->` 선언부 **한 곳뿐**.
+// 여기에 패턴을 복제하지 않는다 — 이중 관리는 한쪽만 갱신되는 순간 숨김이 조용히 얇아진다.
 //
 // ⚠️ **양성 대상 미검출 = exit 1.** 매 실행마다 고의 오염 fixture 를 함께 검사해
 //    "0건 통과"와 "검사기가 죽어서 아무것도 못 봄"을 갈라낸다 — 이 둘은 화면상 같다.
@@ -51,7 +51,7 @@ const nfc = s => s.normalize('NFC');
 /** scoring.md 머리의 HIDE-TOKENS 블록 → 정규식 배열. */
 function loadPatterns() {
   if (!existsSync(SCORING)) {
-    throw new ScriptError(`패턴 SoT 부재 — ${SCORING}`);
+    throw new ScriptError(`패턴 기준 파일이 없다 — ${SCORING}`);
   }
   const text = nfc(readFileSync(SCORING, 'utf8'));
   const m = text.match(/<!--\s*HIDE-TOKENS:\s*([\s\S]*?)-->/);
@@ -133,10 +133,10 @@ function scanFile(path, patterns, qLines = []) {
 
 const fmt = h => `${h.file}:${h.line}:${h.pattern} | match="${h.match}"${h.exempt ? ' | 면제(질문 원문)' : ''}`;
 
-/** 면제 원천이 리드 전용 층이면 거부 — scoring.md 를 질문으로 넘기면 전부 가려진다. */
+/** 면제 원천이 워커에게 숨기는 층이면 거부 — scoring.md 를 질문으로 넘기면 전부 가려진다. */
 function guardQuestion(text, origin) {
   if (/HIDE-TOKENS/.test(text)) {
-    throw new ScriptError(`질문 원천에 HIDE-TOKENS 선언부가 있다 — 리드 전용 층을 면제 원천으로 쓸 수 없다 (${origin})`);
+    throw new ScriptError(`질문 원천에 HIDE-TOKENS 선언부가 있다 — 워커에게 숨기는 층을 면제 원천으로 쓸 수 없다 (${origin})`);
   }
   if (!text.trim()) throw new ScriptError(`질문 원문이 비어 있다 (${origin})`);
   return text;
@@ -147,7 +147,7 @@ function questionFromFile(path) {
   if (!existsSync(path)) throw new ScriptError(`질문 파일 부재 — ${path}`);
   let same = false;
   try { same = realpathSync(path) === realpathSync(SCORING); } catch { /* scoring 부재는 loadPatterns 가 잡는다 */ }
-  if (same) throw new ScriptError(`질문 파일이 scoring.md 다 — 리드 전용 층을 면제 원천으로 쓸 수 없다`);
+  if (same) throw new ScriptError(`질문 파일이 scoring.md 다 — 워커에게 숨기는 층을 면제 원천으로 쓸 수 없다`);
   return guardQuestion(readFileSync(path, 'utf8'), path);
 }
 
@@ -324,14 +324,14 @@ function selfTest() {
     detail: `${nHits.length}건 ${nHits.map(h => h.match).join(',')}`,
   });
 
-  // ── 질문 원문 구간 면제 (0.55.9 · 질문의 주제 숫자 오탐) ──
+  // ── 질문 원문 구간 면제 (질문의 주제 숫자 오탐) ──
   // 원 사건 모양 그대로: 질문 줄에 주제 숫자 `15~60%`·`관련80%` 가 있고, 브리프가 `질의: ` 뒤에 그 줄을 싣는다.
   const q = [
     '지식 기반에서 새로운 가설을 발산시키는 방법은?',
     '씨앗: 중간교란→통과율 관리(15~60%); 도핑→관련80%·먼분야20%.',
   ].join('\n');
   const qLines = questionLines(q);
-  const briefOnlyQ = `질의: ${q}\n담당 축: f1 — 공식 규격\n반환: findings 파일로 리드에게 돌려준다.`;
+  const briefOnlyQ = `질의: ${q}\n담당 축: f1 — 공식 규격\n반환: findings 파일로 발주자에게 돌려준다.`;
 
   // 음성 — 질문 원문 안의 60%·80% 는 누출이 아니다(면제로 보이게 남는다)
   const qNeg = scanText(briefOnlyQ, '(q-neg)', patterns, qLines);
@@ -350,7 +350,7 @@ function selfTest() {
     detail: `${qNoFlag.length}건`,
   });
 
-  // 양성 — 질문에 80% 가 있어도, 리드가 질문 밖에 적은 기준 문구는 잡힌다(값 면제가 아니라 구간 면제)
+  // 양성 — 질문에 80% 가 있어도, 발주자가 질문 밖에 적은 기준 문구는 잡힌다(값 면제가 아니라 구간 면제)
   const qPos = scanText(`${briefOnlyQ}\n이 축의 합격선은 80% 다.\n통과선 0.70 을 넘겨라.`, '(q-pos)', patterns, qLines);
   const qPosLeak = qPos.filter(h => !h.exempt);
   const posMatches = new Set(qPosLeak.map(h => h.match));
@@ -400,7 +400,7 @@ function selfTest() {
     detail: `${posQ.length}건 (기준 ${pos.length}건)`,
   });
 
-  // 가드 — 리드 전용 층을 면제 원천으로 넘기면 스크립트 오류
+  // 가드 — 워커에게 숨기는 층을 면제 원천으로 넘기면 스크립트 오류
   let guardOk = false, guardMsg = '';
   try { questionFromFile(SCORING); } catch (err) { guardOk = err instanceof ScriptError; guardMsg = err.message; }
   results.push({
@@ -428,7 +428,7 @@ function selfTest() {
     const briefPlain = join(tmp, 'brief-plain.txt');
     writeFileSync(qFile, q);
     writeFileSync(briefQ, `${briefOnlyQ}\n`);
-    writeFileSync(briefPlain, '질의: 공개 문서에서 규격 변경 이력을 찾는다\n반환: findings 파일로 리드에게 돌려준다.\n');
+    writeFileSync(briefPlain, '질의: 공개 문서에서 규격 변경 이력을 찾는다\n반환: findings 파일로 발주자에게 돌려준다.\n');
     mkdirSync(join(tmp, 'sessions'));
     writeFileSync(join(tmp, 'sessions', 'sf-selftest1.jsonl'), `${JSON.stringify({ event: 'start', question: q })}\n`);
     const passLine = out => (out.split('\n').find(l => l.startsWith('PASS')) || '');
@@ -549,7 +549,7 @@ try {
 
   if (hits.length) {
     for (const h of hits) console.log(fmt(h));
-    console.log(`\n누출 ${hits.length}건${exNote} / 대상 ${targets.length}개 — 조립 경로가 리드 전용 층을 밟았다.`);
+    console.log(`\n누출 ${hits.length}건${exNote} / 대상 ${targets.length}개 — 조립 경로가 워커에게 숨기는 층을 밟았다.`);
     process.exit(1);
   }
 

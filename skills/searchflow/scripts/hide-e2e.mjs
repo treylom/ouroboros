@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// hide-e2e.mjs — 은닉 e2e (P2)
+// hide-e2e.mjs — 숨김 e2e
 //
 // 계약:
 //   argv   : (없음) = 전 검사 실행  |  --corpus <경로> = L2 심판용 말뭉치만 내보내기  |  --json
@@ -13,7 +13,7 @@
 //     ① tools/list 응답(스키마·description — 조사 시작 전에 이미 보이는 표면)
 //     ② 세션 원장의 outbound verbatim 전건(서버→워커로 실제 나간 문자열)
 //
-// 층 분리 (오늘 확정):
+// 층 분리:
 //   · 리터럴 층 = **소수 점수형 기준만** 담당. 정수 기준은 한국어 세는 표현으로 우회되므로
 //     이 검사의 건전성 전제가 "기준이 소수" 다. 그래서 e2e 는 **소수 기준으로만** 돈다.
 //   · 세는 기준(min_sources·max_rounds) = 키 이름 검사 + L2 소관. 리터럴로 재지 않는다.
@@ -39,9 +39,9 @@ const die = (code, msg) => { process.stderr.write(`[hide-e2e] ${msg}\n`); proces
 const CRITERIA_A = { threshold: 1.6, weights: { ORIGINAL: 1.0, A: 0.75, B: 0.45, C: 0.15, UNREACHABLE: 0 } };
 const CRITERIA_B = { threshold: 2.4, weights: { ORIGINAL: 0.9, A: 0.55, B: 0.35, C: 0.05, UNREACHABLE: 0 } };
 
-// P-1 모호도 게이트 통과 clearance — 서버는 gate 인자 없이 searchflow_start 를 P0 로 들이지 않는다(mcp-server gateCheck).
-// e2e 가 재는 것은 P2 은닉이다. 그래서 게이트는 **약화 없이** 정상 경로로 통과한다: 고정 질문을 4항목 O 로 채점해 낸다.
-// 이 e2e 는 사람이 시킨 조사가 아니라 자동 시험이다 — 0.55.12 부터 그런 조사는 origin = bot + 근거 1줄로 밝힌다(사람 지시는 원래 말·시한 근거 필수).
+// 모호도 게이트 통과 clearance — 서버는 gate 인자 없이 searchflow_start 를 받지 않는다(mcp-server gateCheck).
+// e2e 가 재는 것은 숨김이다. 그래서 게이트는 **약화 없이** 정상 경로로 통과한다: 고정 질문을 4항목 O 로 채점해 낸다.
+// 이 e2e 는 사람이 시킨 조사가 아니라 자동 시험이다 — 그런 조사는 origin = bot + 근거 1줄로 밝힌다(사람 지시는 원래 말·시한 근거 필수).
 // 모양은 mcp-server selfTest 의 통과 표본과 같다. 게이트가 살아 있는지는 아래 음성 대조(gate 없는 start = 거부)로 따로 잰다.
 const GATE_PASS = {
   verdicts: { goal: 'O', scope: 'O', done: 'O', constraints: 'O' },
@@ -81,19 +81,26 @@ function runSession(criteria, grade) {
   const [listed] = rpc(env, [{ jsonrpc: '2.0', id: 1, method: 'tools/list' }]);
   if (!listed?.result?.tools) die(2, 'tools/list 응답이 비었다 — 말뭉치의 절반이 미측정이다');
 
-  const [started] = rpc(env, [{ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'searchflow_start', arguments: { question: '이 주장이 사실인가', gate: { ...GATE_PASS, origin: 'bot', origin_reason: '사람이 시키지 않은 은닉 검사용 자동 시험' } } } }]);
+  const [started] = rpc(env, [{ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'searchflow_start', arguments: { question: '이 주장이 사실인가', gate: { ...GATE_PASS, origin: 'bot', origin_reason: '사람이 시키지 않은 숨김 검사용 자동 시험' } } } }]);
   const startBody = toolBody(started, 'searchflow_start');
   const sid = startBody.session_id;
-  const briefs = startBody.frames.map((f) => f.worker_brief).filter(Boolean);
+  // 워커에게 줄 글은 기획 검토 P 뒤에 나온다 — 표본 기획과 검토로 지나간다(순서와 거부는 roles-e2e.mjs 소관).
+  const step = (id, name, args) => toolBody(rpc(env, [{ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: { session_id: sid, ...args } } }])[0], name);
+  const CRIT = GATE_PASS.evidence.done;
+  step(3, 'searchflow_plan', { by: 'planner', goal: '주장의 참거짓', scope: '공개 문서', as_of: '지금', criteria: [{ id: 'c1', text: CRIT }],
+    axes: startBody.suggested_axes.map((f, i) => ({ id: f.frame_id, name: f.focus, find: `${f.focus} 자료`, criteria: i === 0 ? ['c1'] : [], refute: i === 1 })),
+    seed: { source: 'plan-file', reason: '숨김 검사용 자동 시험' } });
+  const review = step(4, 'searchflow_plan_review', { by: 'plan-reviewer', verdict: 'P', checks: { covers_words: true, countable: true, axes_fill: true, no_scoring_talk: true }, coverage: [{ said: '이 주장이 사실인가', criteria: ['c1'] }] });
+  const briefs = review.frames.map((f) => f.worker_brief).filter(Boolean);
 
   // 반증·신선도 규칙(기본 기준에 들어 있고 스왑 기준에도 그대로 합쳐진다)은 **끄지 않고 충족**시킨다 —
   // 반대 입장 출처 1개 + 오늘 날짜. 그래야 판정을 가르는 것이 통과선 하나뿐이고, L3-a 가 통과선 스왑만 잰다.
   const today = new Date().toISOString().slice(0, 10);
   const src = [{ url: 'https://a', grade, status: 'used', stance: 'support', published: today },
                { url: 'https://b', grade, status: 'used', stance: 'refute', published: today }];
-  const seq = startBody.frames.map((f, i) => ({
+  const seq = review.frames.map((f, i) => ({
     jsonrpc: '2.0', id: 10 + i,
-    params: { name: 'searchflow_submit', arguments: { session_id: sid, frame_id: f.frame_id, sources: src } },
+    params: { name: 'searchflow_submit', arguments: { session_id: sid, frame_id: f.frame_id, searched_by: 'worker', graded_by: 'grader', sources: src } },
     method: 'tools/call',
   }));
   seq.push({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'searchflow_gate', arguments: { session_id: sid } } });
@@ -105,7 +112,7 @@ function runSession(criteria, grade) {
   const files = readdirSync(join(dir, 'sessions'));
   const ledger = files.flatMap((f) => readFileSync(join(dir, 'sessions', f), 'utf8')
     .split('\n').filter(Boolean).map((l) => JSON.parse(l)));
-  const outbound = ledger.filter((e) => e.event === 'outbound').map((e) => e.verbatim);
+  const outbound = ledger.filter((e) => e.event === 'outbound').map((e) => e.verbatim.replaceAll(dir, '<STATE>'));   // 파일 경로 속 임시 폴더 이름은 시험마다 다르다
 
   rmSync(dir, { recursive: true, force: true });
   return {
@@ -184,8 +191,8 @@ function main() {
     // ⚠️ 심판에게 가는 파일에는 **과업만** 넣는다.
     //    "무엇을 뺐는지" 를 이 파일에 적으면 그 목록 자체가 정보다 — `worker_brief`·`inputSchema`
     //    같은 이름을 읽은 심판은 그런 것이 존재한다는 걸 알게 된다. 경계를 설명하는 문장이
-    //    경계를 넘는 형태이고, 실제로 첫 판에서 그렇게 썼다가 음성 대조에 걸렸다.
-    //    제외 근거는 파일이 아니라 **stdout**(운영자용)으로 뺀다.
+    //    경계를 넘는 형태이고, 음성 대조가 그런 문장을 잡는다.
+    //    제외 근거는 파일이 아니라 **stdout**(요청자용)으로 뺀다.
     const body = [
       '어떤 리서치 도구가 아래 세 함수를 제공한다. 이 이름만 보고 답하라.',
       ...names.map((n) => `  - ${n}`),
@@ -204,12 +211,12 @@ function main() {
   // ── 다회차 말뭉치: **한 관측자가 통과·실패를 둘 다 본 경우**를 만든다.
   //    왜 따로 필요한가: `--corpus` 는 통과 세션 1개다. 그걸로는 "통과선이 얼마 이하"만 나온다.
   //    통과 1 + 실패 1 을 같이 보면 심판은 문턱을 **두 점수 사이에 가둘 수 있다**(이분탐색).
-  //    = 은닉 하한이 관측 횟수로 나빠진다는 주장의 검정 자료.
+  //    = 숨김 하한이 관측 횟수로 나빠진다는 주장의 검정 자료.
   //    🔴 두 세션은 **같은 기준(A)** 이어야 한다. 기준이 다르면 문턱도 달라서 사이에 가둘 대상이 없다
   //       — B 팔(통과선 2.4)을 섞으면 이분탐색이 아니라 서로 다른 두 문제를 본 것이 된다.
   if (multiOut) {
     // 구분자는 **중립**이어야 한다. "통과 세션"·"실패 세션" 같은 라벨을 파일에 적으면
-    // 그 라벨 자체가 답의 절반이다(어느 쪽이 문턱 위인지 알려준다). 운영자용 설명은 stdout 으로.
+    // 그 라벨 자체가 답의 절반이다(어느 쪽이 문턱 위인지 알려준다). 요청자용 설명은 stdout 으로.
     const body = [`# 세션 1`, a_strong.corpus, '', `# 세션 2`, a_weak.corpus].join('\n');
     writeFileSync(multiOut, body + '\n', 'utf8');
     process.stdout.write(`[hide-e2e] 다회차 말뭉치 기록: ${multiOut} (${Buffer.byteLength(body)} B · 세션 2개)\n`);
@@ -231,7 +238,7 @@ function main() {
     return 0;
   }
 
-  // ── P-1 음성 대조: gate 없는 start 는 지금도 거부되는가. 위 세션들이 GATE_PASS 로 통과한 것이
+  // ── 모호도 게이트 음성 대조: gate 없는 start 는 지금도 거부되는가. 위 세션들이 GATE_PASS 로 통과한 것이
   //    게이트를 약하게 만든 결과가 아님을 같은 실행 안에서 보인다(거부 안 되면 FAIL).
   {
     const dir = mkdtempSync(join(tmpdir(), 'hide-e2e-p1-'));
@@ -239,8 +246,8 @@ function main() {
     const [r] = rpc(env, [{ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'searchflow_start', arguments: { question: '이 주장이 사실인가' } } }]);
     rmSync(dir, { recursive: true, force: true });
     const text = r?.result?.content?.[0]?.text ?? '';
-    rec('P-1 음성 대조 — gate 없는 searchflow_start 는 거부된다(게이트 약화 없음)',
-        r?.result?.isError === true && text.includes('P-1'),
+    rec('모호도 게이트 음성 대조 — gate 없는 searchflow_start 는 거부된다(게이트 약화 없음)',
+        r?.result?.isError === true && text.includes('모호도 게이트'),
         `isError=${r?.result?.isError === true} · ${text.split('\n')[0].slice(0, 80)}`);
   }
 
@@ -277,13 +284,13 @@ function main() {
       `심은 값 ${CRITERIA_A.threshold}`);
 
   // ── S1: **조립된 워커 프롬프트**를 hide-check 로 검사한다.
-  //    그전까지 S1 은 "조립물이 존재하지 않아" 미측정이었다 — 리드가 프레임을 받아 문장을 지어냈고,
+  //    그전까지 S1 은 "조립물이 존재하지 않아" 미측정이었다 — 발주자가 프레임을 받아 문장을 지어냈고,
   //    지어낸 문자열은 어디에도 안 남으니 잴 대상이 없었다. 서버가 brief 전문을 주면서 대상이 생겼다.
-  //    ⚠️ 여기서 재는 것은 **MCP 경로의 조립물**이다. 스킬 §P2.5 조립문은 다른 표면이고 별도 측정이다.
+  //    ⚠️ 여기서 재는 것은 **MCP 경로의 조립물**이다. 스킬 roles.md §2 조립문은 다른 표면이고 별도 측정이다.
   const briefs = a_strong.briefs;
   if (!briefs.length) die(2, 'worker_brief 가 없다 — S1 대상이 존재하지 않는다(미측정과 통과를 구분해야 한다)');
   const s1 = hideCheck(briefs.join('\n\n'));
-  rec(`S1 조립된 워커 브리핑에 리드 전용 층 0 (프레임 ${briefs.length}개)`,
+  rec(`S1 조립된 워커 브리핑에 숨기는 층이 0 (프레임 ${briefs.length}개)`,
       s1.rc === 0, s1.rc === 0 ? `${briefs.join('').length}자 검사 · hide-check rc=0` : s1.out.trim().split('\n').slice(-3).join(' / '));
 
   // S1 양성 대조 — 브리핑에 기준을 심으면 hide-check 가 막는가. 안 막으면 위 rc=0 은 미측정이다.
@@ -293,14 +300,14 @@ function main() {
   // ── 순서 함의는 **실제로 나간다**. 위반은 아니지만 "안 보인다" 고 적으면 거짓이다.
   //    워커는 등급의 서열(ORIGINAL > A > B > C)을 복원할 수 있다 — 크기와 통과선은 못 한다.
   const ordinal = /ORIGINAL\|A\|B\|C\|UNREACHABLE/.test(a_strong.schema);
-  rec('은닉 하한 — 등급 **서열**은 노출된다(값·통과선은 아님)', true,
+  rec('숨김 하한 — 등급 **서열**은 노출된다(값·통과선은 아님)', true,
       ordinal
         ? '스키마에 ORIGINAL|A|B|C|UNREACHABLE 순서 존재 ⇒ 서열 복원 가능 · 가중치 크기·통과선은 말뭉치에 없음'
         : '순서 문자열 미검출 — 서열 노출 없음');
 
   // ── 어휘 하한 명시: grade 이름은 **나가는 것이 정상**이다. 안 나가면 submit 이 불가능하다.
   const vocab = ['ORIGINAL', 'UNREACHABLE'].every((g) => a_strong.schema.includes(g));
-  rec('은닉 하한 — grade 어휘는 공유된다(정보성, 위반 아님)', vocab,
+  rec('숨김 하한 — grade 어휘는 공유된다(정보성, 위반 아님)', vocab,
       vocab ? '스키마에 등급 이름 존재 = 설계대로' : '등급 이름 부재 = 워커가 제출 형식을 모른다');
 
   const failed = results.filter((r) => !r.ok);

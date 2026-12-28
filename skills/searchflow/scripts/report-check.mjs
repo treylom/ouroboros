@@ -6,7 +6,7 @@
 //   stdout : JSON 1줄 {file, columns_required, columns_found, missing[], empty[], labels_missing[], violations[]}
 //   exit   : 0=위반 0 · 1=위반 있음 · 2=스크립트 오류(통과 취급 ❌)
 //
-// SoT 규율: 칸 목록은 **`references/report-contract.md` §1 표가 유일 SoT** 다. 여기 복제하지 않는다
+// 기준은 한 곳: 칸 목록은 **`references/report-contract.md` §1 표에만** 있다. 여기 복제하지 않는다
 //   (frames.md↔spawn-plan · scoring.md↔hide-check 와 같은 규율. 이중 관리는 한쪽만 갱신되는
 //    순간 조용히 갈리고, 그때 검사기는 옛 계약을 통과시킨다).
 //
@@ -16,7 +16,7 @@
 // 이 검사기가 **하지 않는** 것 — 안 적으면 GREEN 을 과대 인용한다:
 //   · 내용의 진위·품질 판정 ❌ (칸 존재·비어있지 않음만 본다)
 //   · 인용이 실제 원문과 일치하는지 ❌ (그건 원문 대조 층)
-//   · 점수 계산 검증 ❌ (리드 전용 층)
+//   · 점수 계산 검증 ❌ (워커에게 숨기는 층)
 //
 // 외부 패키지 0 (node: 내장만).
 
@@ -31,9 +31,9 @@ const CONTRACT = resolve(join(HERE, '..', 'references', 'report-contract.md'));
 const FIX = resolve(join(HERE, '..', 'fixtures'));
 const die = (code, msg) => { process.stderr.write(`[report-check] ${msg}\n`); process.exit(code); };
 
-/** report-contract.md §1 표에서 필수 칸 이름을 뽑는다. 행 형태: | **as-of 표기** | … | … | */
-export function loadColumns(path = CONTRACT) {
-  if (!existsSync(path)) die(2, `report-contract.md 없음: ${path} (빈 계약으로 넘어가지 않는다)`);
+/** report-contract.md §1 표에서 필수 칸 이름을 뽑는다. 행 형태: | **as-of 표기** | … | … | · 못 읽으면 던진다 */
+export function readColumns(path = CONTRACT) {
+  if (!existsSync(path)) throw new Error(`report-contract.md 없음: ${path} (빈 계약으로 넘어가지 않는다)`);
   const md = readFileSync(path, 'utf8').normalize('NFC');
   const cols = [];
   let inSection = false;
@@ -43,16 +43,22 @@ export function loadColumns(path = CONTRACT) {
     const m = line.match(/^\|\s*\*\*(.+?)\*\*\s*\|/);
     if (m) cols.push(m[1].trim());
   }
-  if (cols.length < 10) die(2, `report-contract.md §1 파싱 실패 — 칸 ${cols.length}개만 잡힘(10+ 기대)`);
+  if (cols.length < 10) throw new Error(`report-contract.md §1 파싱 실패 — 칸 ${cols.length}개만 잡힘(10+ 기대)`);
   return cols;
 }
+function loadColumns(path) { try { return readColumns(path); } catch (e) { die(2, e.message); } }
 
 /**
  * 보고서에서 칸을 찾는다. 표기 자유를 허용한다 — 제목(`## as-of 표기`)이든
  * 표 행(`| as-of 표기 | … |`)이든 굵게(`**as-of 표기**`)든 인정한다.
  * 대신 **그 칸 뒤에 내용이 있는지**를 별도로 본다.
  */
-function findColumn(reportLines, col) {
+function findColumn(reportLines, col, cols = []) {
+  const others = cols.filter(c => c !== col).map(c => c.toLowerCase());
+  const startsOther = l => {
+    const m = l.toLowerCase().match(/^(?:[-*]\s+)?\*\*(.+)/);
+    return !!m && others.some(c => m[1].startsWith(c));
+  };
   const needle = col.toLowerCase();
   const esc = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // ⚠️ 느슨한 매칭은 검사기를 무력화한다 — 실측으로 걸렸다: 문서 머리말의
@@ -68,16 +74,23 @@ function findColumn(reportLines, col) {
     const isRow = firstCell !== null && firstCell.startsWith(needle);
     if (!isHeading && !isRow && !isBold) continue;
 
-    // 내용 판정: 표 행이면 그 행의 나머지 칸, 제목이면 다음 비어있지 않은 줄.
+    // 내용 판정: 표 행이면 그 행의 나머지 칸, 굵은 라벨이면 같은 줄의 나머지, 없으면(제목도) 다음 비어있지 않은 줄.
     if (isRow) {
       const cells = reportLines[i].split('|').map(s => s.trim()).filter(Boolean);
       const rest = cells.slice(1).join(' ').replace(/\*\*/g, '').trim();
       return { found: true, filled: rest.length > 0 && !/^-+$/.test(rest) };
     }
+    if (isBold) {
+      // `**칸:** 내용` · `**칸: 내용**` 둘 다. 라벨에 덧붙인 말(`**칸(잠정):**`)은 내용으로 세지 않는다.
+      const [inside, ...after] = line.slice(l.indexOf(needle) + needle.length).split('**');
+      const text = (inside.match(/[:：](.*)$/)?.[1] ?? '') + after.join('');
+      if (/[\p{L}\p{N}]/u.test(text)) return { found: true, filled: true };
+    }
     for (let j = i + 1; j < reportLines.length; j++) {
       const nxt = reportLines[j].trim();
       if (!nxt) continue;
       if (/^#{1,6}\s/.test(nxt)) return { found: true, filled: false };   // 바로 다음 제목 = 내용 없음
+      if (isBold && startsOther(nxt)) return { found: true, filled: false }; // 바로 다음이 다른 칸 = 내용 없음
       return { found: true, filled: true };
     }
     return { found: true, filled: false };
@@ -94,11 +107,11 @@ export function check(file, requiredLabels = [], contractPath) {
 
   const missing = [], empty = [];
   for (const c of cols) {
-    const r = findColumn(lines, c);
+    const r = findColumn(lines, c, cols);
     if (!r.found) missing.push(c);
     else if (!r.filled) empty.push(c);
   }
-  // 강등 라벨은 spawn-plan 이 낸 문자열 그대로 실려야 한다(AC9 grep 대상).
+  // 강등 라벨은 spawn-plan 이 낸 문자열 그대로 실려야 한다.
   const labelsMissing = requiredLabels.filter(l => !text.includes(l));
 
   // Require the grader in the environment/limitations field, not incidental prose elsewhere.
@@ -159,14 +172,27 @@ function selfTest() {
     t('양성 — 명시적 grader 강등', run([degraded]).status === 0);
     writeFileSync(degraded, readFileSync(degraded, 'utf8').replace('grader_reason=no-orchestration-tool', ''));
     t('음성 — grader 강등 사유 누락', run([degraded]).status === 1);
+
+    // 굵은 라벨 꼴(`- **칸:** 내용`) — 제목 꼴과 달리 내용이 같은 줄에 온다.
+    const bold = (over = {}) => {
+      const f = join(scratch, 'bold.md');
+      writeFileSync(f, '# 보고서\n' + cols.map(c => over[c] ?? `- **${c}:** ${c === '환경·한계' ? 'grader=independent-subagent' : '내용'}`).join('\n') + '\n');
+      return check(f);
+    };
+    const last = cols[cols.length - 1], mid = cols[3];
+    t('양성 — 굵은 라벨과 같은 줄의 내용(맨 끝 칸 포함)', bold().violations.length === 0, bold().violations.join(' / '));
+    t('음성 — 굵은 라벨만 있는 맨 끝 칸', bold({[last]: `- **${last}:**`}).empty.join() === last);
+    t('음성 — 굵은 라벨만 있고 다음 줄이 다른 칸', bold({[mid]: `- **${mid}:**`}).empty.join() === mid);
+    t('음성 — 라벨 안의 덧붙임은 내용이 아님', bold({[last]: `- **${last}(잠정):**`}).empty.join() === last);
+    t('양성 — 굵은 라벨 아래 줄의 내용', bold({[mid]: `- **${mid}:**\n  - 내용`}).violations.length === 0);
   } finally { rmSync(scratch, {recursive: true, force: true}); }
 
   // 검사기가 항상 위반을 뱉는 고장이면 위 양성이 의미 없다 → 양성/음성 쌍으로 확인 완료.
   t('대조 성립 — 같은 검사기가 양성 0 / 음성 3+', ok.violations.length === 0 && bad.violations.length >= 3);
 
-  // SoT 부재를 빈 계약으로 삼키지 않는다.
+  // 기준 파일이 없는 것을 빈 계약으로 삼키지 않는다.
   const noSot = run([join(FIX, 'report-valid.md'), '--contract', '/nonexistent-contract-' + process.pid + '.md']);
-  t('음성 — 계약 SoT 부재 시 exit 2 (빈 칸 목록 ❌)', noSot.status === 2, `exit=${noSot.status}`);
+  t('음성 — 계약 기준 파일이 없을 때 exit 2 (빈 칸 목록 ❌)', noSot.status === 2, `exit=${noSot.status}`);
 
   const rOk = run([join(FIX, 'report-valid.md')]);
   const rBad = run([join(FIX, 'report-invalid.md')]);

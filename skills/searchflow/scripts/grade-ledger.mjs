@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // grade-ledger.mjs — sources.jsonl schema v1 검증기
 //
-// 계약 (21-implementation-spec §2-6 ABI):
+// 계약:
 //   argv   : <sources.jsonl>  |  --test
 //   stdout : 위반 목록 (라인번호 + 사유)
 //   exit   : 0 = PASS · 1 = FAIL(위반 있음) · 2 = 스크립트 자체 오류
 //
-// exit 2 는 "통과 취급 ❌" — 리드는 사유를 기록한 뒤 core 로 진행한다.
+// exit 2 는 "통과 취급 ❌" — 발주자는 사유를 기록한 뒤 core 로 진행한다.
 // 외부 패키지 0 (node: 내장만).
 
 import { readFileSync } from 'node:fs';
@@ -24,7 +24,7 @@ const OPTIONAL = new Set(['verbatim', 'discard_reason', 'unreachable_reason', 'a
 const ACQUIRED_VIA = new Set(['webfetch', 'aside', 'api', 'browser', 'none']);
 // UNREACHABLE 은 **두 사실을 한 이름으로 덮고 있었다** — 차단당해 못 갔는가(존중해 멈춤),
 // 시한 안에 못 쫓았는가(시간을 더 주면 풀림). 처분이 다르다.
-// 실측으로 걸렸다: 워커가 enum 으로 못 적으니 그 구분을 **산문에** 넣었다.
+// enum 으로 못 적으면 워커가 그 구분을 **산문에** 넣는다.
 const UNREACHABLE_REASONS = new Set(['blocked', 'not-traced']);
 
 // sf-<YYYYMMDDTHHMMSSZ>-<4hex>
@@ -174,7 +174,7 @@ function main(argv) {
     text = readFileSync(target, 'utf8');
   } catch (err) {
     console.log(`스크립트 오류: ${target} 읽기 실패 — ${err.message}`);
-    return 2; // 통과 취급 ❌ — 리드는 사유 기록 후 core 진행
+    return 2; // 통과 취급 ❌ — 발주자는 사유 기록 후 core 진행
   }
 
   const { violations, records } = validateLedger(text);

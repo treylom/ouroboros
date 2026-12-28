@@ -1,19 +1,19 @@
 #!/usr/bin/env node
-// relay-check.mjs — 리드 릴레이 원장(relay envelope) 계약 검증 + E-FUP 판정
+// relay-check.mjs — 발주자 릴레이 원장(relay envelope) 계약 검증 + E-FUP 판정
 //
-// 계약 (21-implementation-spec §3-1 relay 상태 계약 · SKILL.md §4):
+// 계약 (relay 상태 계약 · SKILL.md §10):
 //   argv   : <relay.jsonl> [...]  |  --test
 //   stdout : JSON 1줄 {records,questions,frames,efup,in_flight,violations[]}
 //   exit   : 0=위반 0 · 1=위반 있음(빈 원장 포함) · 2=스크립트 오류(통과 취급 ❌)
 //
 // envelope = 정확히 5키: {run_id, frame_id, question_id, round, status}
 //   status 전이 = pending → asked → answered → resumed  (건너뜀·역행·중복 전부 위반)
-//   각 전이는 리드만 기록한다 — 워커는 이 파일에 쓰지 않는다(single-writer, SKILL.md §P3).
+//   각 전이는 발주자만 기록한다 — 워커는 이 파일에 쓰지 않는다(single-writer, SKILL.md §10).
 //
 // **E-FUP(완료 워커 재진입)** = 완료 판정이 요구하는 fixture.
 //   정의: 한 frame 의 round 1 주기가 `resumed` 까지 끝난 뒤 같은 frame 에 round 2 주기가 열리는 것.
-//   이때 리드는 워커를 **재스폰하지 않고 재진입**시킨다(collab_v2 `followup_task`).
-//   재스폰하면 그 워커가 라운드 1에서 이미 읽은 것을 다시 읽으므로 시간이 두 배로 든다.
+//   이때 발주자는 워커를 **새로 열지 않고 다시 불러 잇는다**(collab_v2 `followup_task`).
+//   새로 열면 그 워커가 라운드 1에서 이미 읽은 것을 다시 읽으므로 시간이 두 배로 든다.
 //   ⚠️ 이 스크립트가 재는 것은 **원장에 그 형태가 남았는가**이지, 실제 런타임이 재진입을
 //      했는가가 아니다. 런타임 축은 별도 실행 fixture 소관 — 여기서 GREEN 이 났다고
 //      "재진입이 동작한다"로 인용하면 오귀속이다.
@@ -30,7 +30,7 @@ const FIX = resolve(join(HERE, '..', 'fixtures'));
 
 const KEYS = ['run_id', 'frame_id', 'question_id', 'round', 'status'];
 const ORDER = ['pending', 'asked', 'answered', 'resumed'];
-const MAX_ROUND = 2;                       // SKILL.md §2 — 라운드 상한은 사용자가 덮어쓸 수 없다
+const MAX_ROUND = 10;                      // 첫 검색 1 + 추가 검색 최대 9(searchflow_start extra_searches 의 위 끝)
 
 export function check(paths) {
   const violations = [];

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // env-detect.mjs — enhanced 층 탐지 (fail-open)
 //
-// 계약 (21-implementation-spec §2-6 ABI):
+// 계약:
 //   argv   : (없음)  |  --test
 //   stdout : JSON 1줄 {"cross_engine":bool,"knowledge_hook":bool,"ooo":bool,"multi_agent_api":"public|collab_v2|none"}
 //   exit   : 본 경로(인자 없음) = 항상 0 (fail-open — 부재는 exit 코드가 아니라 값으로 표현한다)
@@ -11,7 +11,7 @@
 // 진단 메시지는 stderr 로만 — stdout 은 파싱 가능한 1줄을 유지한다.
 // 외부 패키지 0 (node: 내장만).
 //
-// ⚠️ multi_agent_api 는 **참고값이다.** 최종 판정은 리드가 자기 tool surface 에서 한다
+// ⚠️ multi_agent_api 는 **참고값이다.** 최종 판정은 발주자가 자기 tool surface 에서 한다
 //    (§1-2.5 — shell 이 모델의 tool 노출을 대신 판정하면 틀린다).
 
 import { spawn } from 'node:child_process';
@@ -26,8 +26,7 @@ const warn = msg => process.stderr.write(`[env-detect] ${msg}\n`);
 
 /**
  * ⚠️ 프로브는 **병렬**로 돈다. 순차 합산이면 CLI 3종의 cold start 만으로 5s 예산을 넘고,
- * 그 초과가 "부재"(false)로 기록돼 격하 라벨을 잘못 붙인다 — 실측으로 걸렸다:
- * 순차판 셀프테스트 elapsed=5011ms · cross_engine=false 인데 직후 warm 실행은 true.
+ * 그 초과가 "부재"(false)로 기록돼 격하 라벨을 잘못 붙인다.
  * fail-open 은 "막히면 core 로 간다"는 뜻이고, "느리면 없는 것으로 친다"는 뜻이 아니다.
  */
 
@@ -91,7 +90,7 @@ function detectKnowledgeHook() {
 
 /**
  * ooo(우로보로스) CLI 가용성 — **shell 측 대리 신호**다.
- * 모델에 ooo 도구가 노출됐는지는 리드만 알 수 있고, core 는 애초에 ooo 를 요구하지 않는다.
+ * 모델에 ooo 도구가 노출됐는지는 발주자만 알 수 있고, core 는 애초에 ooo 를 요구하지 않는다.
  */
 function detectOoo() {
   return probe('ooo', ['--help']);

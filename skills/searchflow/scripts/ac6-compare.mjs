@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// ac6-compare.mjs — AC6 도메인 테스트 3축 비교 (신 공정 vs 기존)
+// ac6-compare.mjs — 도메인 테스트 3축 비교 (신 공정 vs 기존)
 //
 // 계약:
 //   argv   : --new <runDir> --baseline <runDir> [--weights <json>] [--json]  |  --test
@@ -17,10 +17,9 @@
 // 🚨 **측정 불가와 무차이를 구분한다.** `meta.json` 이 없으면 시간 축은 `not-measured` 이며,
 //    그것을 "시간 단축 없음(동등)" 으로 적지 않는다. 축마다 3상태다: better | worse | not-measured.
 //
-// 🔴 **적용 범위 — 이 도구는 "같은 형식" 비교기다** (2026-07-31 정정):
+// 🔴 **적용 범위 — 이 도구는 "같은 형식" 비교기다**:
 //    등급 기반 두 축(rubric · A급+ 분포)은 양쪽이 모두 `sources.jsonl` 을 낼 때만 계산된다.
 //    **구 공정(baseline)은 그 형식을 내지 않으므로 이 두 축을 구 공정과는 잴 수 없다.**
-//    "비교기" 라고 이름 붙이면서 비교 대상 한쪽이 그 형식을 내는지 확인하지 않은 것이 설계 실수였다.
 //    ⇒ baseline 대비 **"어느 쪽이 더 나은 답인가" 는 이 도구가 답할 수 없다** — 독립 판정자 층이 답한다
 //       (blind + 순서 교차 제시로 길이·순서 편향 통제). 상세 = `fixtures/ac6-domain-tests.md`.
 //
@@ -111,7 +110,7 @@ export function compare(newDir, baseDir, weights = null) {
   const worse = Object.entries(axes).filter(([, v]) => v.verdict === 'worse').map(([k]) => k);
   const unmeasured = Object.entries(axes).filter(([, v]) => v.verdict === 'not-measured').map(([k]) => k);
   return { new: newDir, baseline: baseDir, axes, worse, unmeasured,
-           claim: worse.length ? 'AC6 축 열세 있음'
+           claim: worse.length ? '열세 축 있음'
                 : unmeasured.length ? `열세 0 — 단 미측정 축 ${unmeasured.join(',')} (전건 통과 주장 ❌)`
                 : '3축 전건 열세 없음' };
 }
